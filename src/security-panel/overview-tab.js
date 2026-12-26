@@ -6,10 +6,13 @@ import { secKindIcon } from "./activity.js";
 import { SECURITY_ALERT_KINDS } from "./model.js";
 import { secLineId, secMoments } from "./moments.js";
 import { secSensorRows } from "./alarm.js";
+import { SecIllustrations } from "./illustrations.js";
 import { secLights, secPlaces } from "./places.js";
 import { secMdi } from "./sensors.js";
 
-export const SECURITY_HOUSES = ["country", "chalet", "coastal", "modern", "apartment", "cabin"];
+// The shape of a room under the roof
+const SEC_ROOF = '<svg class="roof" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M50 0L100 100H0Z"/></svg>';
+export const SECURITY_HOUSES = ["juju35", "country", "chalet", "coastal", "modern", "apartment", "cabin"];
 // The rooms of the small houses of the settings
 const SEC_SAMPLE = [["bedroom", "office", "bathroom"], ["living", "kitchen", "hall"]].map((kinds) => ({ under: false, rooms: kinds.map((type) => ({ type, on: false, heat: false })) }));
 const SEC_DAY_MS = 86400000;
@@ -21,7 +24,7 @@ const SEC_HOUSES_RETRY_MS = 60000;
 
 /** What the panel's element gains for this tab. */
 export const SecOverviewTab = (Base) =>
-  class extends Base {
+  class extends SecIllustrations(Base) {
     constructor() {
       super();
       this._room = null;
@@ -31,8 +34,8 @@ export const SecOverviewTab = (Base) =>
     _tab_overview(model) {
       const settings = this._inv.settings || {};
       const rows = secSensorRows(model, null, this._hass);
-      const places = settings.show_house !== false && !this._housesFailed ? secPlaces(this._hass, rows) : null;
-      const house = places?.rooms.length ? places : null;
+      const places = settings.show_house !== false && !this._housesFailed ? secPlaces(this._hass, rows, settings) : null;
+      const house = places?.floors.length ? places : null;
       const left = (house ? this._houseCard(model, house) : this._homeCard(model)) + this._lately(model);
       const right = this._sheets(model, house) + (settings.show_cameras !== false ? this._overviewCameras(model) : "") + (settings.show_people !== false ? this._people(model) : "") + this._lastDay(model);
       return `<div class="ov">${this._hero(model)}<div class="cols"><div class="col">${left}</div><div class="col">${right}</div></div></div>`;
@@ -48,6 +51,7 @@ export const SecOverviewTab = (Base) =>
       import(`/security_panel/security-houses.js?v=${SECURITY_PANEL_VERSION}${tries ? `&retry=${tries}` : ""}`).then(
         (houses) => {
           this._drawer = houses.hmHouseSvg;
+          this._drawRoom = houses.hmRoomSvg;
           this._housesFailed = false;
           this._render();
         },
@@ -97,7 +101,10 @@ export const SecOverviewTab = (Base) =>
       const night = !!this._hass.themes?.darkMode;
       const floors = house.floors.map((f) => ({ under: f.under, rooms: f.rooms.map((p) => ({ key: p.key, type: p.kind, on: lit(p), heat: false })) }));
       const lived = night && floors.some((f) => f.rooms.some((r) => r.on));
-      return this._art("house", { floors, style: this._inv.settings?.house || SECURITY_HOUSES[0], night, lived, water: true, label: "" });
+      const style = this._inv.settings?.house || SECURITY_HOUSES[0];
+      // Wide enough for four rooms; an apartment block has neighbours, no garden
+      const walls = style === "apartment" ? { x0: 70, x1: 970 } : { x0: 112, x1: 928 };
+      return this._art("house", { floors, style, ...walls, rh: 156, night, lived, label: "" });
     }
 
     /** A room in a few words: { tone, text, icon }; what is wrong with it when it is one thing, else how many. */
@@ -130,15 +137,15 @@ export const SecOverviewTab = (Base) =>
     _houseCard(model, house) {
       const drawn = this._drawHouse(house);
       const places = new Map(house.rooms.map((p) => [p.key, p]));
-      const room = ({ room: { key }, ...at }) => {
+      const room = ({ room: { key }, loft, ...at }) => {
         const place = places.get(key);
         const { tone, text, icon } = this._placeState(place.rows);
         const on = key === this._room;
-        const style = ["left", "top", "width", "height"].map((side) => `${side}:${at[side].toFixed(2)}%`).join(";");
+        const style = ["left", "top", "width", "height"].map((side) => `${side}:${at[side].toFixed(2)}%`).join(";") + (loft ? `;--head:${loft * 100}%` : "");
         const calm = tone === "ok";
         return (
-          `<button class="rm ${tone}${on ? " on" : ""}" style="${style}" data-act="o-room" data-arg="${secEsc(key)}" aria-pressed="${on}" aria-label="${secEsc(`${place.name}, ${text}`)}" title="${secEsc(`${place.name} · ${text}`)}">` +
-          `<span class="tg">${calm ? secMdi("mdi:check") : ""}<b>${secEsc(place.name)}</b>${calm ? "" : `<span>${secEsc(text)}</span>`}</span><span class="dot">${calm ? "" : secMdi(icon)}</span></button>`
+          `<button class="rm ${tone}${on ? " on" : ""}${loft ? " loft" : ""}" style="${style}" data-act="o-room" data-arg="${secEsc(key)}" aria-pressed="${on}" aria-label="${secEsc(`${place.name}, ${text}`)}" title="${secEsc(`${place.name} · ${text}`)}">` +
+          `${loft ? SEC_ROOF : ""}<span class="tg">${calm ? secMdi("mdi:check") : ""}<b>${secEsc(place.name)}</b>${calm ? "" : `<span>${secEsc(text)}</span>`}</span><span class="dot">${calm ? "" : secMdi(icon)}</span></button>`
         );
       };
       const cut = drawn ? `<div class="cut" style="aspect-ratio:${drawn.ratio.toFixed(3)}">${this._artBox("house", drawn)}${drawn.places.map(room).join("")}</div>` : `<div class="cut wait"></div>`;
@@ -240,7 +247,7 @@ export const SecOverviewTab = (Base) =>
       const night = !!this._hass?.themes?.darkMode;
       const kind = (style) => {
         const slot = `house-${style}`;
-        const art = this._drawer ? this._artBox(slot, this._art(slot, { floors: SEC_SAMPLE, style, night, label: "" })) : '<div class="art"></div>';
+        const art = this._drawer ? this._artBox(slot, this._art(slot, { floors: SEC_SAMPLE, style, w: 800, x0: 110, x1: 690, night, label: "" })) : '<div class="art"></div>';
         return `<button class="kind" data-act="house" data-arg="${style}" aria-pressed="${style === chosen}">${art}<b>${this._e(`house_${style}`)}</b></button>`;
       };
       const kinds = settings.show_house === false ? "" : `<div class="sub-h">${this._e("house_type")}</div><div class="kinds">${SECURITY_HOUSES.map(kind).join("")}</div><p class="note">${this._e("house_hint")}</p>`;
