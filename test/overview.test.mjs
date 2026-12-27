@@ -149,7 +149,7 @@ test("settings: every room with its picture and how it was found; one picked is 
   const inv = settings({ house_rooms: { office: "gym" } });
   const { el, body, calls, click } = await home({ inv, hass: { areas: { ...areas, kitchen: { ...areas.kitchen, name: "Zblurg" } } } });
   const html = body("settings");
-  const row = (name) => html.match(new RegExp(`<div class="il-row">(?:(?!<div class="il-row">).)*?<b>${name}</b>.*?(?=<div class="il-row">|$)`))[0];
+  const row = (name) => html.match(new RegExp(`<div class="il-row" (?:(?!<div class="il-row" ).)*?<b>${name}</b>.*?(?=<div class="il-row" |$)`))[0];
   assert.match(row("Office"), />Gym · change</);
   assert.match(row("Bathroom"), />Bathroom · change</);
   assert.doesNotMatch(row("Bathroom"), /st unknown/);
@@ -365,4 +365,83 @@ test("a room goes only where such a room can be, whatever its floor and the sett
       assert.equal(el._roomWhere("x"), to, at);
     }
   });
+});
+
+test("a room dragged by its handle: saved in its new order, nothing drawn again meanwhile", async () => {
+  assert.deepEqual(lib.secDeal(["a", "b", "x", "c"], ["c", "a", "b"]), ["c", "a", "x", "b"]);
+  const { el, body, calls } = await home();
+  const rows = body("settings").match(/<div class="il-row" data-room="\w+"><span class="rgrip"/g);
+  assert.equal(rows.length, Object.keys(areas).length);
+  const [first, second] = el._roomIds().find((ids) => ids.length > 1);
+  const all = el._roomIds().flat();
+  const sent = () => calls.filter((c) => "house_order" in c);
+  const model = el._model;
+  let drawn = 0;
+  el._model = () => (drawn++, model.call(el));
+  el._dragging = true;
+  el._render();
+  assert.equal(drawn, 0);
+  el._roomDrop([first]);
+  assert.equal(sent().length, 0, "put back where it was");
+  assert.equal(el._dragging, false);
+  el._roomDrop([second, first]);
+  assert.deepEqual(sent().at(-1).house_order, all.map((id) => (id === first ? second : id === second ? first : id)));
+  el._roomDrag({ target: { closest: () => null } });
+  assert.equal(el._dragging, false, "not on a handle");
+});
+
+/** Rows laid out by hand (100 px and a gap of 6), to drag without a browser. */
+const dragged = (names, start, ROW) => {
+  let scroll = 0;
+  const list = { children: [], insertBefore(el, ref) {
+    this.children = this.children.filter((x) => x !== el);
+    this.children.splice(ref ? this.children.indexOf(ref) : this.children.length, 0, el);
+  } };
+  const target = () => Object.assign(new EventTarget(), { setPointerCapture() {} });
+  for (const name of names) {
+    const at = () => list.children.indexOf(el);
+    const el = { dataset: { room: name }, style: {}, parentElement: list, classList: { add() {}, remove() {} }, scrollIntoView() {},
+      get previousElementSibling() { return list.children[at() - 1] || null; },
+      get nextElementSibling() { return list.children[at() + 1] || null; },
+      getBoundingClientRect() {
+        const top = at() * 106 - scroll + Number(/-?[\d.]+/.exec(el.style.transform || "")?.[0] || 0);
+        return { top, bottom: top + 100, height: 100 };
+      } };
+    list.children.push(el);
+  }
+  const item = list.children[0];
+  const grip = Object.assign(target(), { closest: (sel) => (sel === ROW ? item : grip) });
+  const page = target();
+  globalThis.window = page;
+  const got = [];
+  const took = start({ target: grip, button: 0, clientY: 20, pointerId: 1, preventDefault() {} }, (rows) => got.push(rows.map((r) => r.dataset?.room ?? r).join()));
+  const fire = (on, type, more) => on.dispatchEvent(Object.assign(new Event(type), more));
+  return { got, took, item, move: (clientY) => fire(grip, "pointermove", { clientY }), drop: () => fire(grip, "lostpointercapture"), cancel: () => fire(grip, "pointercancel"), key: (key) => fire(page, "keydown", { key }), scroll: (by) => { scroll += by; fire(page, "scroll"); } };
+};
+test("a room dragged: past every row it crosses, under the pointer when the page scrolls, Escape to give up", () => {
+  const { window } = globalThis;
+  const start = () => dragged(["a", "b", "c", "d"], (ev, done) => lib.secDragRow(ev, ".il-row", done), ".il-row");
+  let d = start();
+  assert.equal(d.took, true);
+  d.move(330);
+  d.drop();
+  assert.deepEqual(d.got, ["b,c,d,a"], "in one move, past every row");
+  d.move(20);
+  assert.equal(d.got.length, 1, "put down: it follows no more");
+  d = start();
+  d.move(130);
+  d.scroll(200);
+  assert.equal(d.item.getBoundingClientRect().top, 110, "under the pointer though the page scrolled");
+  d.drop();
+  assert.deepEqual(d.got, ["b,c,d,a"]);
+  for (const end of ["key", "cancel"]) {
+    d = start();
+    d.move(330);
+    d.key("a");
+    assert.equal(d.got.length, 0);
+    d[end]("Escape");
+    assert.deepEqual(d.got, ["a,b,c,d"], "back where it was");
+    assert.equal(d.item.style.transform, "");
+  }
+  globalThis.window = window;
 });
