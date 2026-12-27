@@ -10,7 +10,7 @@
  * English is built in; the other languages are loaded on demand from /security_panel/i18n/<lang>.json.
  */
 
-export const SECURITY_PANEL_VERSION = "2.7.1";
+export const SECURITY_PANEL_VERSION = "2.8.0";
 // What is looked at every day first, what is set up last
 export const SECURITY_TABS = ["overview", "cameras", "sensors", "activity", "alarm", "settings"];
 
@@ -440,6 +440,17 @@ export const SECURITY_PANEL_EN = {
   cam_privacy_off: "{c}: visible, tap to hide it",
   cam_ptz: "Pan & tilt",
   cam_ptz_preset: "Preset position",
+  cam_lens: "Optical zoom",
+  cam_lens_in: "Zoom in",
+  cam_lens_out: "Zoom out",
+  cam_lens_level: "Zoom level",
+  cam_hold_talk: "Hold to talk",
+  cam_lens_wide: "Wide",
+  cam_lens_tele: "Tele",
+  cam_lens_nth: "Lens {n}",
+  cam_lens_swap: "Show {l} large",
+  cam_lens_fold: "Hide {l}",
+  cam_lens_open: "Show {l}",
   cam_siren_ask: "Sound the alarm of {c}?",
   cam_siren_yes: "Sound",
   cam_sound_on: "Unmute",

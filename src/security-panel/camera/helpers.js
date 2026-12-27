@@ -56,6 +56,15 @@ export const HC_PTZ_DIRS = ['left', 'right', 'up', 'down'];
 // PTZ arrow held down: first repeat after HC_PTZ_HOLD_MS, then one press every HC_PTZ_REPEAT_MS.
 export const HC_PTZ_HOLD_MS = 500;
 export const HC_PTZ_REPEAT_MS = 350;
+// Optical zoom: how long the level asked for shows before the camera reports it.
+export const HC_LENS_WAIT_MS = 8000;
+// …and how long a new reading of it, asked for then, may take to come in.
+export const HC_LENS_READ_MS = 1000;
+// − and + on a number: sent once they rest this long, longer than HC_PTZ_REPEAT_MS so that a button held sends its end
+// alone (Reolink takes 3 seconds and more over each value).
+export const HC_LENS_SEND_MS = 400;
+// How often the still picture of a second lens is taken again.
+export const HC_SNAPSHOT_MS = 10000;
 // How long a privacy badge waits for its switch to answer before giving up.
 export const HC_PENDING_MS = 15000;
 export const HC_PTZ_ICONS = { left: 'mdi:chevron-left', right: 'mdi:chevron-right', up: 'mdi:chevron-up', down: 'mdi:chevron-down' };
