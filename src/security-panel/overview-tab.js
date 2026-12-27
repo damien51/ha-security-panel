@@ -121,7 +121,7 @@ export const SecOverviewTab = (Base) =>
     /** Something to look at: open, in alert, or that does not answer. */
     _isWrong({ item, lock, card }) {
       if (card === "detectors") return item.on === null || this._isAlert({ item, card });
-      return item.open !== false || (!!lock && lock.open !== false);
+      return [item, lock].some((i) => i && i.open !== false && !i.fine);
     }
 
     _isAlert({ item, card }) {
