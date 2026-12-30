@@ -4,7 +4,8 @@
 // through the integration's proxy) or home_assistant (never). instance: the Frigate client id, when there are
 // several; else the camera's own. url: Frigate's address for the "Open in Frigate" button, else the sidebar panel
 // of a Frigate app (Frigate, Frigate Proxy…) when there is one. badges: Frigate's detection and recording switches.
-import { HC_CAMERA_ON_OFF, hcDeviceSd, hcLens, hcLight, hcMotion, hcPtz, hcKeyed, hcSibling, hcSiren, hcSound, hcTrack } from "./entity-discovery.js";
+import { HC_CAMERA_ON_OFF, hcAutoReply, hcBattery, hcBatteryState, hcDayNight, hcDetect, hcDetectTypes, hcDeviceSd, hcDoorbellChime, hcFloodlightMode, hcKeyed, hcLens, hcLight, hcManualRecord, hcMotion, hcPreSiren, hcPtz, hcReply, hcSibling, hcSiren, hcSleep, hcSound, hcStorage, hcTrack, hcWifiSignal } from "./entity-discovery.js";
+import { hcRecAuto, hcRecConf } from "./recordings-source.js";
 
 export const HC_FRIGATE_DEFAULTS = {
   player: 'auto',
@@ -158,6 +159,19 @@ export function hcCamera(hass, raw, index, fc = HC_FRIGATE_DEFAULTS, listed = nu
           hcKeyed(hass, ctl, 'select', 'preset') ||
           null,
     motion: motion.length || ctl === id ? motion : hcMotion(hass, {}, ctl),
+    detect: hcDetect(hass, cam, ctl),
+    detectTypes: hcDetectTypes(hass, cam, ctl),
+    reply: hcReply(hass, cam, ctl),
+    battery: hcBattery(hass, cam, ctl),
+    batteryState: hcBatteryState(hass, cam, ctl),
+    sleep: hcSleep(hass, cam, ctl),
+    mrec: hcManualRecord(hass, cam, ctl),
+    dayNight: hcDayNight(hass, cam, ctl),
+    floodlightMode: hcFloodlightMode(hass, cam, ctl),
+    preSiren: hcPreSiren(hass, cam, ctl),
+    wifiSignal: hcWifiSignal(hass, cam, ctl),
+    autoReply: hcAutoReply(hass, cam, ctl),
+    chime: hcDoorbellChime(hass, cam, ctl),
     // Its sound detections (Tapo baby camera: crying) and its lamp (night light, spotlight, floodlight)
     sound: hcSound(hass, cam, ctl),
     light: hcLight(hass, cam, ctl),
@@ -165,6 +179,9 @@ export function hcCamera(hass, raw, index, fc = HC_FRIGATE_DEFAULTS, listed = nu
     siren: hcSiren(hass, cam, ctl),
     track: hcTrack(hass, cam, ctl),
     player: player,
+    // Its recordings (#151): the folder set, else Tapo Cameras' or Reolink's own (a Frigate camera: its native camera's)
+    recordings: cam.recordings === false ? null : hcRecConf(cam.recordings) || hcRecAuto(hass, id) || hcRecAuto(hass, ctl),
+    storage: hcStorage(hass, cam, ctl),
     // Frigate: its camera name and instance (the integration's proxy), and its SD stream when there is no SD entity
     // The thumbnail and clip proxies need the instance in their path: Frigate's default client id when unknown
     frigate: frigate ? { name: fname, instance: fc.instance || st?.attributes?.client_id || 'frigate' } : null,

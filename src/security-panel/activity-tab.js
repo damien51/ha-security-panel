@@ -30,7 +30,7 @@ export const SecActivityTab = (Base) =>
         if (doors.has(entity) || !this._hass.states[entity]) continue;
         const lines = rows.filter((e) => e.entity === entity);
         const st = this._placeOf(entity, this._hass.states[entity].state);
-        const rings = entity.startsWith("event.");
+        const rings = entity.startsWith("event.") || item.kind === "doorbell";
         const before = this._placeOf(entity, this._before?.[entity]);
         // Nothing in the logbook: as it is now, but only since when that is known
         const since = before === st ? start : Math.max(start, Date.parse(this._hass.states[entity].last_changed) || now);
@@ -114,7 +114,15 @@ export const SecActivityTab = (Base) =>
       return [...new Set(places), ...[...others].map(([name, words]) => `${name} ${words.join(", ")}`)].join(" · ");
     }
 
-    _moment(m, now) {
+    _guardedAt(lanes, t) {
+      const armed = lanes.some((l) => l.group === "alarm" && l.spans.some((s) => s.cls === "vio" && s.from <= t && t <= s.to));
+      if (armed) return true;
+      const people = lanes.filter((l) => l.entity.startsWith("person."));
+      if (!people.length) return false;
+      return people.every((l) => !l.spans.some((s) => s.cls === "ok" && s.from <= t && t <= s.to));
+    }
+
+    _moment(m, now, guarded = false) {
       const moves = m.kind === "home" || m.kind === "away";
       const on = m.id === this._aPick;
       const main = m.main;
@@ -123,14 +131,16 @@ export const SecActivityTab = (Base) =>
       const took = m.open ? now - m.open : m.lasted;
       const end = took >= 60000 ? secDuration(this._lang, took) : "";
       const verb = moves ? ` ${this._e(m.kind === "home" ? "e_home" : "e_away")}` : "";
+      const isGuarded = guarded && main?.group !== "alarm" && main?.group !== "people";
+      const gbadge = isGuarded ? `<ha-icon class="gbadge" icon="mdi:shield-lock" title="${this._e("tl_guarded")}"></ha-icon>` : "";
       const more = on && m.lines.length > 1 ? `<div class="steps">${m.lines.map((e) => this._eventRow(e)).join("")}</div>` : "";
       return (
-        `<div class="mo${on ? " on" : ""}" data-moment="${secEsc(m.id)}"><button data-act="a-pick" data-arg="${secEsc(m.id)}" aria-expanded="${on}"><time>${secEsc(secClock(this._hass, m.t))}</time><span class="i ${tone}">${secMdi(icon)}</span>` +
-        `<span class="x"><b>${secEsc(m.name)}${verb}</b><small>${secEsc(this._momentText(m))}</small></span><span class="end ${m.open ? "warn" : "idle"}">${secEsc(end)}</span></button>${more}</div>`
+        `<div class="mo${on ? " on" : ""}${isGuarded ? " guarded" : ""}" data-moment="${secEsc(m.id)}"><button data-act="a-pick" data-arg="${secEsc(m.id)}" aria-expanded="${on}"><time>${secEsc(secClock(this._hass, m.t))}</time><span class="i ${tone}">${secMdi(icon)}</span>` +
+        `<span class="x"><b>${secEsc(m.name)}${verb}${gbadge}</b><small>${secEsc(this._momentText(m))}</small></span><span class="end ${m.open ? "warn" : "idle"}">${secEsc(end)}</span></button>${more}</div>`
       );
     }
 
-    _momentsCard(moments, title, now) {
+    _momentsCard(moments, title, now, lanes = []) {
       let last = null;
       const [today, yesterday] = [secDay(this._hass, now), secDay(this._hass, secDayStart(this._hass, now) - 1)];
       const html = moments.map((m) => {
@@ -138,7 +148,7 @@ export const SecActivityTab = (Base) =>
         // Over 24 hours, the evening of the day before is under its own name
         const head = !title && d !== last ? `<div class="day">${secEsc(d === today ? this._t("today") : d === yesterday ? this._t("yesterday") : secDayName(this._hass, m.t))}</div>` : "";
         last = d;
-        return head + this._moment(m, now);
+        return head + this._moment(m, now, lanes.length ? this._guardedAt(lanes, m.t) : false);
       });
       const none = `<div class="empty">${this._e(this._activity ? "no_activity" : "loading")}</div>`;
       return `<div class="c"><div class="h">${title ? secEsc(title) : this._e("tl_what")}<small>${moments.length || ""}</small></div>${html.join("") || none}</div>`;
@@ -149,12 +159,13 @@ export const SecActivityTab = (Base) =>
       // Over a day, in hours: "4 days" would round too much
       const time = (ms) => (ms < 24 * SEC_HOUR ? secDuration(this._lang, ms) : new Intl.NumberFormat(this._lang, { style: "unit", unit: "hour", maximumFractionDigits: 0 }).format(ms / SEC_HOUR));
       const has = (id) => [...this._sources.keys()].some((k) => k.startsWith(id));
+      const hasDoorbell = [...this._sources.entries()].some(([k, { item }]) => k.startsWith("event.") || item.kind === "doorbell");
       const list = [
         [n.openings, this._t("f_openings")],
         ...(n.longest?.ms >= 60000 ? [[time(n.longest.ms), `${this._t("tl_longest")} · ${n.longest.name}`]] : []),
         ...(n.armed === null ? [] : [[time(n.armed), this._t("tl_armed")]]),
         ...(has("person.") ? [[n.home, this._t("tl_arrivals")]] : []),
-        ...(has("event.") ? [[n.rang, this._t("doorbells")]] : []),
+        ...(hasDoorbell ? [[n.rang, this._t("doorbells")]] : []),
       ];
       return `<div class="c"><div class="h">${this._e("tl_sum")}</div><div class="nums">${list.map(([v, k]) => `<div><b>${secEsc(v)}</b><span>${secEsc(k)}</span></div>`).join("")}</div></div>`;
     }
@@ -182,7 +193,7 @@ export const SecActivityTab = (Base) =>
       const still = model.open.length ? `<div class="c still"><div class="h">${this._e("tl_still")}<small class="warn">${model.open.length}</small></div><div class="list">${model.open.map((i) => this._openRow(i)).join("")}</div></div>` : "";
       const title = day ? (day === days[0] ? this._t("today") : secDayName(this._hass, day.start)) : "";
       const period = rows.filter((e) => e.t >= start);
-      return `<div class="act">${bar}${top}<div class="cols"><div class="col">${this._momentsCard(shown, title, now)}</div><div class="col">${still}${this._activity ? this._numbers(period, lanes) : ""}</div></div></div>`;
+      return `<div class="act">${bar}${top}<div class="cols"><div class="col">${this._momentsCard(shown, title, now, lanes)}</div><div class="col">${still}${this._activity ? this._numbers(period, lanes) : ""}</div></div></div>`;
     }
 
     _onActivity(act, arg) {

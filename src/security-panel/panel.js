@@ -6,11 +6,11 @@ import { SECURITY_ALERT_KINDS, secDead, secModel, secModes, secPlan } from "./mo
 import { SECURITY_TABS, secAgo, secClock, secDuration, secEsc, secLang, secLoadStrings, secT } from "./core.js";
 import { secActivity, secActivitySources, secFetchActivity, secHomeOrAway, secKindIcon } from "./activity.js";
 import { hcMorph } from "./camera/helpers.js";
-import { hcHidden } from "./camera/entity-discovery.js";
+import { hcHidden, hcStorage } from "./camera/entity-discovery.js";
 import { HC_FRIGATE_DEFAULTS, HC_PLAYERS, hcCamera, hcFrigateConf } from "./camera/frigate.js";
 import { hcPairLenses } from "./camera/dual-lens.js";
 import { HC_EVENTS_MS, hcFetchEvents, hcStartOfDay } from "./camera/events.js";
-import { hcRecConf, hcRecSources, hcRecTapo } from "./camera/recordings-source.js";
+import { hcRecAuto, hcRecConf, hcRecSources } from "./camera/recordings-source.js";
 import { SecActivityTab } from "./activity-tab.js";
 import { SecAlarmTab } from "./alarm-tab.js";
 import { SecOverviewTab } from "./overview-tab.js";
@@ -182,7 +182,9 @@ export class SecurityPanel extends SecOverviewTab(SecActivityTab(SecAlarmTab(Sec
       this._watched = [...this._sources.keys()];
       const { alarms, locks, openings, detectors, cameras, people } = this._inv;
       this._ids = [...alarms, ...locks, ...openings, ...detectors, ...people].flatMap((i) => (i.battery ? [i.entity, i.battery] : [i.entity]));
-      for (const c of cameras) this._ids.push(c.camera, ...(c.privacy ? [c.privacy] : []));
+      for (const c of cameras) {
+        this._ids.push(c.camera, ...(c.privacy ? [c.privacy] : []), ...(c.controls_from ? [c.controls_from] : []), ...(c.battery ? [c.battery] : []), ...(c.sleep ? [c.sleep] : []));
+      }
       this._fetchActivity();
     } catch (err) {
       this._err = err?.code === "unauthorized" ? "denied" : err?.message || String(err);
@@ -457,7 +459,16 @@ export class SecurityPanel extends SecOverviewTab(SecActivityTab(SecAlarmTab(Sec
     const pairs = hcPairLenses(this._hass, cameras.map((c, i) => hcCamera(this._hass, secCameraEntry(c), i)));
     return pairs.map((cam) => {
       const [first, second] = (cam.lenses || [cam]).map((lens) => own.get(lens.asked));
-      return second ? { ...first, name: cam.name, online: first.online || second.online, private: first.private || second.private, second } : first;
+      return second
+        ? {
+            ...first,
+            name: cam.name,
+            online: first.online || second.online,
+            private: first.private || second.private,
+            asleep: (first.asleep || second.asleep) && !(first.online || second.online),
+            second,
+          }
+        : first;
     });
   }
 
@@ -668,9 +679,9 @@ export class SecurityPanel extends SecOverviewTab(SecActivityTab(SecAlarmTab(Sec
         return this._tile({ tone: warn ? "warn" : "ok", icon: n && k !== "locks" ? secKindIcon(k, true) : ic, name: `${this._t(`k_${k}`)} · ${list.length}`, text, end: n || off ? "" : secIcon("mdi:check"), act: "sensors", arg: k === "locks" ? "locks" : "openings" });
       });
     if (model.cameras.length) {
-      const off = model.cameras.filter((c) => !c.online && !c.private).length;
-      // Made private, some cameras are unavailable on purpose (Reolink): no fault, but not online either
-      const dark = model.cameras.filter((c) => !c.online && c.private).length;
+      const off = model.cameras.filter((c) => !c.online && !c.private && !c.asleep).length;
+      // Made private or asleep (Reolink), cameras are unavailable on purpose: no fault, but not online either
+      const dark = model.cameras.filter((c) => !c.online && (c.private || c.asleep)).length;
       families.push(this._tile({ tone: off ? "warn" : "ok", icon: "mdi:cctv", name: `${this._t("cameras")} · ${model.cameras.length}`, text: off ? this._t("n_offline", { n: off }) : dark ? this._t("n_online", { n: model.cameras.length - dark }) : this._t("all_online"), end: off ? "" : secIcon("mdi:check"), act: "tab", arg: "cameras" }));
     }
     return families;
@@ -821,11 +832,16 @@ export class SecurityPanel extends SecOverviewTab(SecActivityTab(SecAlarmTab(Sec
     return model.everyLens.map((c, i) => hcCamera(this._hass, secCameraEntry(c), i).frigate).filter(Boolean);
   }
 
-  /** Where the recordings are: the folders of the settings, else the SD cards of Tapo Cameras. */
+  /** Where the recordings are: the folders of the settings, else the SD cards of Tapo Cameras or Reolink. */
   _recordings(model) {
     if (this._inv.settings?.recordings_admin_only && !this._hass.user?.is_admin) return [];
     const folders = this._inv.settings?.recordings || {};
-    const cams = model.everyLens.map((c) => ({ key: c.camera, name: c.name, recordings: hcRecConf(folders[c.camera]) || hcRecTapo(this._hass, c.camera) || hcRecTapo(this._hass, c.controls_from) }));
+    const cams = model.everyLens.map((c) => ({
+      key: c.camera,
+      name: c.name,
+      recordings: hcRecConf(folders[c.camera]) || hcRecAuto(this._hass, c.camera) || hcRecAuto(this._hass, c.controls_from),
+      storage: hcStorage(this._hass, {}, c.camera) || (c.controls_from ? hcStorage(this._hass, {}, c.controls_from) : null),
+    }));
     return hcRecSources(this._hass, cams, () => this._render());
   }
 
@@ -958,12 +974,12 @@ export class SecurityPanel extends SecOverviewTab(SecActivityTab(SecAlarmTab(Sec
     return `<div class="c"><div class="h">${this._e("places")}</div>${many}${["place_large", "place_left", "place_right"].map(row).join("")}<p class="note">${this._e("places_hint")}</p></div>`;
   }
 
-  /** The folder of each camera's recordings, but for the Tapo cameras, whose SD card is found by itself. */
+  /** The folder of each camera's recordings, but for the Tapo and Reolink cameras, whose storage is found by itself. */
   _recordingFolders(model, set) {
     if (!model.cameras.length) return "";
     const folders = this._inv.settings?.recordings || {};
     const rows = model.everyLens
-      .filter((c) => folders[c.camera] || !(hcRecTapo(this._hass, c.camera) || hcRecTapo(this._hass, c.controls_from)))
+      .filter((c) => folders[c.camera] || !(hcRecAuto(this._hass, c.camera) || hcRecAuto(this._hass, c.controls_from)))
       .map((c) => `<label class="place">${secEsc(c.name)}<input type="text" data-recordings="${secEsc(c.camera)}" maxlength="500" placeholder="/media/…" value="${secEsc(folders[c.camera] || "")}"></label>`);
     const where = rows.length ? `${rows.join("")}<p class="note">${this._e("recordings_hint")}</p>` : "";
     return `<div class="c"><div class="h">${this._e("view_recordings")}</div>${where}${set("recordings_admin_only")}<p class="note">${this._e("recordings_admin_text")}</p></div>`;
